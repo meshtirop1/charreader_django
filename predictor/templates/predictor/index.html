@@ -1,0 +1,637 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CharReader — Handwritten Character Recognition</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@400;700;800&display=swap');
+
+  :root {
+    --bg:      #0a0a0f;
+    --surface: #13131a;
+    --surface2:#1a1a24;
+    --border:  #2a2a3a;
+    --accent:  #c8f060;
+    --accent2: #6060f0;
+    --text:    #e8e8f0;
+    --muted:   #666680;
+    --danger:  #f06060;
+    --warn:    #f0b060;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'DM Mono', monospace; min-height: 100vh; }
+
+  body::before {
+    content: ''; position: fixed; inset: 0;
+    background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px);
+    background-size: 40px 40px; opacity: 0.3; pointer-events: none; z-index: 0;
+  }
+
+  .wrapper { position: relative; z-index: 1; max-width: 860px; margin: 0 auto; padding: 48px 24px 80px; }
+
+  header { margin-bottom: 36px; }
+  .tag { display: inline-block; font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--accent); padding: 4px 10px; margin-bottom: 16px; }
+  h1 { font-family: 'Syne', sans-serif; font-size: clamp(36px, 7vw, 72px); font-weight: 800; line-height: 0.95; letter-spacing: -0.03em; }
+  h1 span { color: var(--accent); }
+  .subtitle { margin-top: 16px; color: var(--muted); font-size: 13px; letter-spacing: 0.05em; }
+
+  /* ── Model Loader ─────────────────────────────────────────────────────────── */
+  .model-loader {
+    background: var(--surface); border: 1px solid var(--border);
+    padding: 20px 24px; margin-bottom: 2px;
+    display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
+  }
+  .model-loader-left { flex: 1; min-width: 200px; }
+  .loader-title { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  .loader-title::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+  .model-status { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--muted); transition: background 0.3s; }
+  .status-dot.loaded  { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+  .status-dot.loading { background: var(--accent2); animation: pulse 1s infinite; }
+  .status-dot.error   { background: var(--danger); }
+  .status-dot.warn    { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
+  @keyframes pulse { 0%,100%{opacity:1}50%{opacity:0.3} }
+  .model-name { color: var(--text); font-weight: 500; }
+  .model-meta { color: var(--muted); font-size: 11px; margin-top: 3px; }
+
+  .model-upload-btn {
+    position: relative; overflow: hidden;
+    font-family: 'DM Mono', monospace; font-size: 11px; letter-spacing: 0.1em;
+    text-transform: uppercase; padding: 10px 20px; cursor: pointer;
+    border: 1px solid var(--accent); background: none; color: var(--accent);
+    transition: all 0.2s; white-space: nowrap; flex-shrink: 0;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .model-upload-btn:hover { background: rgba(200,240,96,0.08); }
+  .model-upload-btn.disabled { border-color: var(--muted); color: var(--muted); pointer-events: none; }
+  .model-upload-btn input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+
+  /* ── Challenge Panel ──────────────────────────────────────────────────────── */
+  .challenge-panel {
+    background: var(--surface2);
+    border: 1px solid var(--warn);
+    border-top: none;
+    padding: 0;
+    max-height: 0;
+    overflow: hidden;
+    transition: max-height 0.4s cubic-bezier(0.4,0,0.2,1), padding 0.3s;
+    margin-bottom: 2px;
+  }
+  .challenge-panel.open {
+    max-height: 600px;
+    padding: 24px;
+  }
+
+  .challenge-header {
+    display: flex; align-items: flex-start; gap: 14px; margin-bottom: 24px;
+  }
+  .challenge-icon {
+    width: 36px; height: 36px; border: 1px solid var(--warn);
+    display: flex; align-items: center; justify-content: center;
+    color: var(--warn); font-size: 16px; flex-shrink: 0;
+  }
+  .challenge-title { font-size: 13px; color: var(--warn); font-weight: 500; margin-bottom: 4px; }
+  .challenge-subtitle { font-size: 11px; color: var(--muted); line-height: 1.6; }
+
+  .challenge-fields { display: flex; flex-direction: column; gap: 20px; margin-bottom: 24px; }
+
+  .field-group { display: flex; flex-direction: column; gap: 8px; }
+  .field-label {
+    font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase;
+    color: var(--muted); display: flex; align-items: center; gap: 8px;
+  }
+  .field-detected {
+    font-size: 10px; color: var(--accent2); border: 1px solid var(--accent2);
+    padding: 1px 6px; letter-spacing: 0.05em;
+  }
+
+  /* Select options rendered as radio cards */
+  .option-cards { display: flex; flex-direction: column; gap: 6px; }
+  .option-card {
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 10px 14px; border: 1px solid var(--border);
+    cursor: pointer; transition: all 0.15s;
+  }
+  .option-card:hover { border-color: var(--warn); background: rgba(240,176,96,0.03); }
+  .option-card.selected { border-color: var(--warn); background: rgba(240,176,96,0.06); }
+  .option-card input[type=radio] { display: none; }
+  .option-radio {
+    width: 14px; height: 14px; border: 1px solid var(--muted); border-radius: 50%;
+    flex-shrink: 0; margin-top: 1px; display: flex; align-items: center; justify-content: center;
+    transition: border-color 0.15s;
+  }
+  .option-card.selected .option-radio { border-color: var(--warn); }
+  .option-radio::after {
+    content: ''; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--warn); display: none;
+  }
+  .option-card.selected .option-radio::after { display: block; }
+  .option-value { font-size: 13px; color: var(--text); font-weight: 500; min-width: 28px; }
+  .option-desc  { font-size: 11px; color: var(--muted); margin-top: 1px; }
+
+  .challenge-actions { display: flex; gap: 8px; }
+  .btn-challenge-confirm {
+    font-family: 'DM Mono', monospace; font-size: 11px; letter-spacing: 0.1em;
+    text-transform: uppercase; padding: 10px 24px; cursor: pointer;
+    background: var(--warn); border: 1px solid var(--warn); color: #0a0a0f;
+    font-weight: 500; transition: all 0.2s;
+  }
+  .btn-challenge-confirm:hover { background: #f5c070; }
+  .btn-challenge-cancel {
+    font-family: 'DM Mono', monospace; font-size: 11px; letter-spacing: 0.1em;
+    text-transform: uppercase; padding: 10px 20px; cursor: pointer;
+    background: none; border: 1px solid var(--border); color: var(--muted);
+    transition: all 0.2s;
+  }
+  .btn-challenge-cancel:hover { border-color: var(--danger); color: var(--danger); }
+
+  /* ── Main Grid ────────────────────────────────────────────────────────────── */
+  .main-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; background: var(--border); border: 1px solid var(--border); }
+  @media (max-width: 620px) { .main-grid { grid-template-columns: 1fr; } }
+
+  .panel { background: var(--surface); padding: 28px; }
+  .panel-label { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); margin-bottom: 20px; display: flex; align-items: center; gap: 8px; }
+  .panel-label::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+  .panel-overlay { display: none; position: absolute; inset: 0; background: rgba(10,10,15,0.75); align-items: center; justify-content: center; font-size: 12px; color: var(--muted); text-align: center; gap: 8px; flex-direction: column; z-index: 10; backdrop-filter: blur(2px); }
+  .panel-overlay.active { display: flex; }
+  .panel-overlay .lock { font-size: 28px; opacity: 0.5; }
+  .panel-wrap { position: relative; }
+
+  .upload-zone { border: 1px dashed var(--border); padding: 32px 16px; text-align: center; cursor: pointer; transition: all 0.2s; position: relative; min-height: 160px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+  .upload-zone:hover, .upload-zone.drag-over { border-color: var(--accent); background: rgba(200,240,96,0.03); }
+  .upload-zone input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+  .upload-icon { width: 44px; height: 44px; border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: 18px; color: var(--muted); transition: all 0.2s; }
+  .upload-zone:hover .upload-icon { border-color: var(--accent); color: var(--accent); }
+  .upload-hint { font-size: 12px; color: var(--muted); line-height: 1.7; }
+
+  #preview-wrap { display: none; flex-direction: column; align-items: center; gap: 12px; margin-bottom: 16px; }
+  #preview-canvas { image-rendering: pixelated; border: 1px solid var(--border); width: 120px; height: 120px; }
+  #input-canvas { display: none; }
+  .change-btn { font-family: 'DM Mono', monospace; font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase; background: none; border: 1px solid var(--border); color: var(--muted); padding: 6px 14px; cursor: pointer; transition: all 0.2s; }
+  .change-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  .draw-section { margin-top: 16px; }
+  .draw-label { font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+  #draw-canvas { display: block; width: 100%; aspect-ratio: 1; background: #000; cursor: crosshair; border: 1px solid var(--border); touch-action: none; }
+  .draw-controls { display: flex; gap: 8px; margin-top: 8px; }
+
+  .btn { font-family: 'DM Mono', monospace; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; padding: 8px 18px; cursor: pointer; border: 1px solid var(--border); background: none; color: var(--text); transition: all 0.2s; flex: 1; }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #0a0a0f; font-weight: 500; }
+  .btn-primary:hover { background: #d8ff70; border-color: #d8ff70; color: #0a0a0f; }
+
+  .status-line { font-size: 11px; color: var(--muted); margin-bottom: 20px; min-height: 18px; }
+  .status-line.loading { color: var(--accent2); }
+  .status-line.error   { color: var(--danger); }
+  .status-line.ready   { color: var(--accent); }
+
+  .top-prediction { display: none; align-items: baseline; gap: 12px; padding: 20px; border: 1px solid var(--accent); background: rgba(200,240,96,0.04); margin-bottom: 24px; }
+  .top-char { font-family: 'Syne', sans-serif; font-size: 72px; font-weight: 800; color: var(--accent); line-height: 1; }
+  .top-meta { flex: 1; }
+  .top-conf { font-size: 28px; font-weight: 700; color: var(--text); font-family: 'Syne', sans-serif; }
+  .top-label { font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+
+  .bars-label { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+  .bar-list { display: flex; flex-direction: column; gap: 6px; }
+  .bar-row { display: grid; grid-template-columns: 24px 1fr 52px; align-items: center; gap: 10px; }
+  .bar-char { font-family: 'Syne', sans-serif; font-weight: 700; font-size: 14px; color: var(--text); text-align: center; }
+  .bar-track { height: 6px; background: var(--border); overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--accent2); transition: width 0.5s cubic-bezier(0.4,0,0.2,1); }
+  .bar-fill.top { background: var(--accent); }
+  .bar-pct { font-size: 11px; color: var(--muted); text-align: right; }
+
+  .empty-state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: 12px; text-align: center; min-height: 200px; }
+  .empty-state .big { font-size: 40px; opacity: 0.3; }
+
+  .info-bar { margin-top: 2px; background: var(--surface); border: 1px solid var(--border); padding: 12px 20px; display: flex; align-items: center; gap: 12px; font-size: 11px; color: var(--muted); }
+
+  footer { margin-top: 48px; font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="wrapper">
+
+  <header>
+    <div class="tag">Deep Learning &middot; EMNIST &middot; Keras / PyTorch &middot; Django</div>
+    <h1>Char<span>Reader</span></h1>
+    <p class="subtitle">// Load a model, then draw or upload a character to predict</p>
+  </header>
+
+  <!-- ── Model Loader ──────────────────────────────────────────────────────── -->
+  <div class="model-loader">
+    <div class="model-loader-left">
+      <div class="loader-title">Model</div>
+      <div class="model-status">
+        <div class="status-dot" id="model-dot"></div>
+        <div>
+          <div class="model-name" id="model-name">No model loaded</div>
+          <div class="model-meta" id="model-meta">Upload a .h5 (Keras) or .pth (PyTorch) file</div>
+        </div>
+      </div>
+    </div>
+    <button class="model-upload-btn" id="model-upload-btn">
+      <input type="file" id="model-file-input" accept=".h5,.pth">
+      + Load Model
+    </button>
+  </div>
+
+  <!-- ── Challenge Panel (hidden until needed) ─────────────────────────────── -->
+  <div class="challenge-panel" id="challenge-panel">
+    <div class="challenge-header">
+      <div class="challenge-icon">&#9888;</div>
+      <div>
+        <div class="challenge-title">Configuration required</div>
+        <div class="challenge-subtitle" id="challenge-subtitle">
+          The model file does not contain enough information to load automatically.<br>
+          Please confirm the settings below before continuing.
+        </div>
+      </div>
+    </div>
+
+    <div class="challenge-fields" id="challenge-fields">
+      <!-- Dynamically populated -->
+    </div>
+
+    <div class="challenge-actions">
+      <button class="btn-challenge-confirm" id="challenge-confirm">Load with these settings</button>
+      <button class="btn-challenge-cancel"  id="challenge-cancel">Cancel</button>
+    </div>
+  </div>
+
+  <!-- ── Input + Results ───────────────────────────────────────────────────── -->
+  <div class="main-grid">
+
+    <div class="panel-wrap">
+      <div class="panel-overlay active" id="input-overlay">
+        <div class="lock">&#x1F512;</div>
+        <div>Load a model first</div>
+      </div>
+      <div class="panel">
+        <div class="panel-label">Input</div>
+
+        <div class="upload-zone" id="upload-zone">
+          <input type="file" id="file-input" accept="image/*">
+          <div class="upload-icon">&#x2191;</div>
+          <div class="upload-hint">Drop image here<br>or click to browse<br><br>JPG &middot; PNG &middot; GIF &middot; WebP</div>
+        </div>
+
+        <div id="preview-wrap">
+          <canvas id="preview-canvas" width="28" height="28"></canvas>
+          <canvas id="input-canvas"   width="28" height="28"></canvas>
+          <button class="change-btn" id="change-btn">&#x21BA; Change image</button>
+        </div>
+
+        <div class="draw-section">
+          <div class="draw-label">— or draw directly</div>
+          <canvas id="draw-canvas" width="280" height="280"></canvas>
+          <div class="draw-controls">
+            <button class="btn" id="clear-btn">Clear</button>
+            <button class="btn btn-primary" id="predict-btn">Predict</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-wrap">
+      <div class="panel-overlay active" id="result-overlay">
+        <div class="lock">&#x1F512;</div>
+        <div>Load a model first</div>
+      </div>
+      <div class="panel">
+        <div class="panel-label">Prediction</div>
+        <div class="status-line ready" id="status">waiting for model...</div>
+
+        <div class="top-prediction" id="top-prediction">
+          <div class="top-char" id="top-char">?</div>
+          <div class="top-meta">
+            <div class="top-conf" id="top-conf">0%</div>
+            <div class="top-label">confidence</div>
+          </div>
+        </div>
+
+        <div id="bars-section" style="display:none">
+          <div class="bars-label">Top 5 candidates</div>
+          <div class="bar-list" id="bar-list"></div>
+        </div>
+
+        <div class="empty-state" id="empty-state">
+          <div class="big">&#x25CC;</div>
+          <div>Upload an image or draw a character<br>to see predictions</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="info-bar">
+    <div class="status-dot" id="info-dot"></div>
+    <span id="info-text">No model loaded &mdash; upload a .h5 (Keras) or .pth (PyTorch) file above</span>
+  </div>
+
+  <footer>
+    <span>Keras .h5 &amp; PyTorch .pth &mdash; EMNIST classes</span>
+    <span>Served by Django &middot; localhost:8000</span>
+  </footer>
+</div>
+
+<script>
+  const PREDICT_URL       = "{% url 'predict' %}";
+  const LOAD_MODEL_URL    = "{% url 'load_model' %}";
+  const CONFIGURE_URL     = "{% url 'configure_model' %}";
+  const CSRF              = "{{ csrf_token }}";
+
+  // ── State ───────────────────────────────────────────────────────────────────
+  let modelLoaded  = false;
+  let sessionId    = null;       // set when a challenge is active
+  let fieldAnswers = {};         // current selections in challenge panel
+
+  // ── DOM refs ─────────────────────────────────────────────────────────────────
+  const modelFileInput  = document.getElementById('model-file-input');
+  const modelUploadBtn  = document.getElementById('model-upload-btn');
+  const modelDot        = document.getElementById('model-dot');
+  const modelNameEl     = document.getElementById('model-name');
+  const modelMetaEl     = document.getElementById('model-meta');
+  const challengePanel  = document.getElementById('challenge-panel');
+  const challengeFields = document.getElementById('challenge-fields');
+  const inputOverlay    = document.getElementById('input-overlay');
+  const resultOverlay   = document.getElementById('result-overlay');
+  const infoDot         = document.getElementById('info-dot');
+  const infoText        = document.getElementById('info-text');
+
+  // ── Model file picked ────────────────────────────────────────────────────────
+  modelFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    closeChallengePanel();
+    setModelStatus('loading', file.name, 'Uploading and probing...');
+    modelUploadBtn.classList.add('disabled');
+
+    const form = new FormData();
+    form.append('model', file);
+    form.append('csrfmiddlewaretoken', CSRF);
+
+    try {
+      const res  = await fetch(LOAD_MODEL_URL, { method: 'POST', body: form });
+      const data = await res.json();
+
+      if (!res.ok || data.error) throw new Error(data.error || 'Upload failed');
+
+      if (data.challenge) {
+        // Server needs more info from the user
+        openChallengePanel(data);
+        setModelStatus('warn', data.filename, 'Configuration required — see panel below');
+      } else {
+        // Loaded immediately
+        onModelLoaded(data);
+      }
+    } catch (err) {
+      setModelStatus('error', 'Failed to load', err.message);
+    } finally {
+      modelUploadBtn.classList.remove('disabled');
+      modelFileInput.value = '';
+    }
+  });
+
+  // ── Challenge panel ──────────────────────────────────────────────────────────
+  function openChallengePanel(data) {
+    sessionId    = data.session_id;
+    fieldAnswers = {};
+
+    challengeFields.innerHTML = '';
+
+    (data.fields || []).forEach(field => {
+      // Pre-select detected value (or first option)
+      const defaultVal = data.detected?.[field.id] ?? field.options?.[0]?.value;
+      fieldAnswers[field.id] = defaultVal;
+
+      const group = document.createElement('div');
+      group.className = 'field-group';
+
+      // Label row
+      const labelRow = document.createElement('div');
+      labelRow.className = 'field-label';
+      labelRow.textContent = field.label;
+      if (field.detected !== undefined) {
+        const tag = document.createElement('span');
+        tag.className   = 'field-detected';
+        tag.textContent = 'auto-detected: ' + field.detected;
+        labelRow.appendChild(tag);
+      }
+      group.appendChild(labelRow);
+
+      // Option cards
+      if (field.type === 'select' && field.options) {
+        const cards = document.createElement('div');
+        cards.className = 'option-cards';
+
+        field.options.forEach(opt => {
+          const card = document.createElement('label');
+          card.className = 'option-card' + (opt.value == defaultVal ? ' selected' : '');
+          card.innerHTML = `
+            <input type="radio" name="${field.id}" value="${opt.value}" ${opt.value == defaultVal ? 'checked' : ''}>
+            <div class="option-radio"></div>
+            <div>
+              <div class="option-value">${opt.label}</div>
+              <div class="option-desc">${opt.description || ''}</div>
+            </div>`;
+
+          card.addEventListener('click', () => {
+            cards.querySelectorAll('.option-card').forEach(c => c.classList.remove('selected'));
+            card.classList.add('selected');
+            fieldAnswers[field.id] = opt.value;
+          });
+
+          cards.appendChild(card);
+        });
+
+        group.appendChild(cards);
+      }
+
+      challengeFields.appendChild(group);
+    });
+
+    // Slide panel open
+    challengePanel.classList.add('open');
+    challengePanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function closeChallengePanel() {
+    challengePanel.classList.remove('open');
+    sessionId = null;
+    fieldAnswers = {};
+  }
+
+  // Confirm button
+  document.getElementById('challenge-confirm').addEventListener('click', async () => {
+    if (!sessionId) return;
+
+    const confirmBtn = document.getElementById('challenge-confirm');
+    confirmBtn.textContent = 'Loading...';
+    confirmBtn.style.opacity = '0.6';
+
+    try {
+      const res  = await fetch(CONFIGURE_URL, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+        body:    JSON.stringify({ session_id: sessionId, answers: fieldAnswers }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || 'Configuration failed');
+      closeChallengePanel();
+      onModelLoaded(data);
+    } catch (err) {
+      setModelStatus('error', 'Load failed', err.message);
+      closeChallengePanel();
+    } finally {
+      confirmBtn.textContent = 'Load with these settings';
+      confirmBtn.style.opacity = '';
+    }
+  });
+
+  // Cancel button
+  document.getElementById('challenge-cancel').addEventListener('click', () => {
+    closeChallengePanel();
+    if (!modelLoaded) {
+      setModelStatus('', 'No model loaded', 'Upload a .h5 (Keras) or .pth (PyTorch) file');
+    }
+  });
+
+  // ── Shared: after a model is successfully loaded ─────────────────────────────
+  function onModelLoaded(data) {
+    modelLoaded = true;
+    setModelStatus('loaded', data.name,
+      `${data.num_classes} classes  |  ${data.backend.toUpperCase()}  |  input ${data.input_shape}`);
+    infoDot.className    = 'status-dot loaded';
+    infoText.textContent = `${data.name}  —  ${data.backend.toUpperCase()}  |  ${data.num_classes} classes`;
+    modelUploadBtn.querySelector('input[type=file]').insertAdjacentText('afterend', '');
+    // Update button label text node
+    const textNode = [...modelUploadBtn.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+    if (textNode) textNode.textContent = ' + Swap Model';
+    inputOverlay.classList.remove('active');
+    resultOverlay.classList.remove('active');
+    setStatus('ready', 'model ready — draw or upload a character');
+  }
+
+  function setModelStatus(state, name, meta) {
+    modelDot.className      = 'status-dot' + (state ? ' ' + state : '');
+    modelNameEl.textContent = name;
+    modelMetaEl.textContent = meta;
+  }
+
+  // ── Inference ────────────────────────────────────────────────────────────────
+  async function runInference(canvas) {
+    if (!modelLoaded) return;
+    setStatus('loading', 'predicting...');
+    try {
+      const res  = await fetch(PREDICT_URL, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+        body:    JSON.stringify({ image: canvas.toDataURL('image/png') }),
+      });
+      if (!res.ok) throw new Error(`Server error ${res.status}`);
+      const data = await res.json();
+      if (data.error) throw new Error(data.error);
+      showResults(data.predictions);
+    } catch (e) {
+      setStatus('error', 'Error: ' + e.message);
+    }
+  }
+
+  function setStatus(cls, msg) {
+    const el = document.getElementById('status');
+    el.className = 'status-line ' + cls;
+    el.textContent = msg;
+  }
+
+  function showResults(predictions) {
+    const best = predictions[0];
+    setStatus('ready', `predicted "${best.char}" with ${best.prob}% confidence`);
+    document.getElementById('top-char').textContent = best.char;
+    document.getElementById('top-conf').textContent = best.prob + '%';
+    document.getElementById('top-prediction').style.display = 'flex';
+    const list = document.getElementById('bar-list');
+    list.innerHTML = '';
+    predictions.forEach((item, i) => {
+      const row = document.createElement('div');
+      row.className = 'bar-row';
+      row.innerHTML = `
+        <div class="bar-char">${item.char}</div>
+        <div class="bar-track"><div class="bar-fill ${i===0?'top':''}" style="width:${item.prob}%"></div></div>
+        <div class="bar-pct">${item.prob}%</div>`;
+      list.appendChild(row);
+    });
+    document.getElementById('bars-section').style.display = 'block';
+    document.getElementById('empty-state').style.display  = 'none';
+  }
+
+  // ── Image upload ─────────────────────────────────────────────────────────────
+  const fileInput   = document.getElementById('file-input');
+  const uploadZone  = document.getElementById('upload-zone');
+  const previewWrap = document.getElementById('preview-wrap');
+  const previewCtx  = document.getElementById('preview-canvas').getContext('2d');
+  const inputCanvas = document.getElementById('input-canvas');
+
+  fileInput.addEventListener('change', e => {
+    const file = e.target.files[0]; if (!file) return;
+    const url  = URL.createObjectURL(file);
+    const img  = new Image();
+    img.onload = () => {
+      inputCanvas.getContext('2d').drawImage(img, 0, 0, 28, 28);
+      previewCtx.drawImage(img, 0, 0, 28, 28);
+      uploadZone.style.display  = 'none';
+      previewWrap.style.display = 'flex';
+      runInference(inputCanvas);
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  });
+
+  document.getElementById('change-btn').addEventListener('click', () => {
+    uploadZone.style.display  = 'flex';
+    previewWrap.style.display = 'none';
+    fileInput.value = '';
+  });
+
+  uploadZone.addEventListener('dragover',  e => { e.preventDefault(); uploadZone.classList.add('drag-over'); });
+  uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('drag-over'));
+  uploadZone.addEventListener('drop', e => {
+    e.preventDefault(); uploadZone.classList.remove('drag-over');
+    const file = e.dataTransfer.files[0];
+    if (file) { const dt = new DataTransfer(); dt.items.add(file); fileInput.files = dt.files; fileInput.dispatchEvent(new Event('change')); }
+  });
+
+  // ── Draw pad ─────────────────────────────────────────────────────────────────
+  const drawCanvas = document.getElementById('draw-canvas');
+  const drawCtx    = drawCanvas.getContext('2d');
+  let drawing = false;
+
+  drawCtx.strokeStyle = '#ffffff';
+  drawCtx.lineWidth   = 22;   // thicker = survives 280→28 downscale better
+  drawCtx.lineCap     = 'round';
+  drawCtx.lineJoin    = 'round';
+
+  function getPos(e) {
+    const r = drawCanvas.getBoundingClientRect();
+    const s = e.touches ? e.touches[0] : e;
+    return { x: (s.clientX - r.left) * drawCanvas.width  / r.width,
+             y: (s.clientY - r.top)  * drawCanvas.height / r.height };
+  }
+
+  drawCanvas.addEventListener('mousedown',  e => { drawing=true; const p=getPos(e); drawCtx.beginPath(); drawCtx.moveTo(p.x,p.y); });
+  drawCanvas.addEventListener('mousemove',  e => { if(!drawing)return; const p=getPos(e); drawCtx.lineTo(p.x,p.y); drawCtx.stroke(); });
+  drawCanvas.addEventListener('mouseup',    () => drawing=false);
+  drawCanvas.addEventListener('mouseleave', () => drawing=false);
+  drawCanvas.addEventListener('touchstart', e=>{e.preventDefault();drawing=true;const p=getPos(e);drawCtx.beginPath();drawCtx.moveTo(p.x,p.y);},{passive:false});
+  drawCanvas.addEventListener('touchmove',  e=>{e.preventDefault();if(!drawing)return;const p=getPos(e);drawCtx.lineTo(p.x,p.y);drawCtx.stroke();},{passive:false});
+  drawCanvas.addEventListener('touchend',   ()=>drawing=false);
+
+  document.getElementById('clear-btn').addEventListener('click',   () => drawCtx.clearRect(0,0,drawCanvas.width,drawCanvas.height));
+  document.getElementById('predict-btn').addEventListener('click', () => runInference(drawCanvas));
+</script>
+</body>
+</html>
